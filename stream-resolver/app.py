@@ -15,6 +15,21 @@ ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,20}$")
 # YouTube blocks datacenter IPs for some player requests; cookies from a signed-in
 # browser make extraction work. On Render, add cookies.txt as a Secret File.
 COOKIE_FILE = os.environ.get("YT_COOKIES", "/etc/secrets/cookies.txt")
+COOKIE_RW = "/tmp/yt_cookies.txt"
+
+
+def cookie_path():
+    """Secret files are read-only but yt-dlp rewrites cookies, so use a copy."""
+    if os.path.exists(COOKIE_RW):
+        return COOKIE_RW
+    if os.path.exists(COOKIE_FILE):
+        try:
+            import shutil
+            shutil.copyfile(COOKIE_FILE, COOKIE_RW)
+            return COOKIE_RW
+        except Exception:  # noqa: BLE001
+            return None
+    return None
 
 
 def resolve(video_id: str):
@@ -39,8 +54,8 @@ def resolve(video_id: str):
             "nocheckcertificate": True,
             "extractor_args": {"youtube": {"player_client": clients}},
         }
-        if os.path.exists(COOKIE_FILE):
-            opts["cookiefile"] = COOKIE_FILE
+        if cookie_path():
+            opts["cookiefile"] = cookie_path()
         try:
             with yt_dlp.YoutubeDL(opts) as ydl:
                 info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
