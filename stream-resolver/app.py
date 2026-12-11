@@ -12,42 +12,58 @@ import yt_dlp
 
 PORT = int(os.environ.get("PORT", "8000"))
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,20}$")
+# YouTube blocks datacenter IPs for some player requests; cookies from a signed-in
+# browser make extraction work. On Render, add cookies.txt as a Secret File.
+COOKIE_FILE = os.environ.get("YT_COOKIES", "/etc/secrets/cookies.txt")
 
 
 def resolve(video_id: str):
     """Return {"url": ...} for an audio stream, or {"error": ...}."""
-    opts = {
-        "quiet": True,
-        "no_warnings": True,
-        "skip_download": True,
-        "noplaylist": True,
-        "nocheckcertificate": True,
-        "extractor_args": {"youtube": {"player_client": ["android_vr", "web_safari", "web"]}},
-    }
+    # YouTube blocks datacenter IPs unevenly depending on the emulated client;
+    # try several in order and keep the first that yields a player response.
+    client_sets = [
+        ["android_vr"],
+        ["tv"],
+        ["mweb"],
+        ["ios"],
+        ["android"],
+        ["web_safari", "web"],
+    ]
     last_err = None
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        for url in [f"https://www.youtube.com/watch?v={video_id}"]:
-            try:
-                info = ydl.extract_info(url, download=False)
-            except Exception as e:  # noqa: BLE001
-                last_err = str(e)[:300]
-                continue
-            if not info:
-                continue
-            formats = info.get("formats") or []
-            audio = [f for f in formats if f.get("acodec") not in (None, "none") and f.get("url")]
-            audio.sort(key=lambda f: (f.get("abr") or 0), reverse=True)
-            if audio:
-                best = audio[0]
-                return {
-                    "url": best["url"],
-                    "mimeType": best.get("mime_type") or "audio/webm",
-                    "title": info.get("title"),
-                    "duration": best.get("duration") or info.get("duration"),
-                }
-            if info.get("url"):
-                return {"url": info["url"], "title": info.get("title")}
-            last_err = "no audio formats"
+    for clients in client_sets:
+        opts = {
+            "quiet": True,
+            "no_warnings": True,
+            "skip_download": True,
+            "noplaylist": True,
+            "nocheckcertificate": True,
+            "extractor_args": {"youtube": {"player_client": clients}},
+        }
+        if os.path.exists(COOKIE_FILE):
+            opts["cookiefile"] = COOKIE_FILE
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
+        except Exception as e:  # noqa: BLE001
+            last_err = f"{clients}: {str(e)[:200]}"
+            continue
+        if not info:
+            continue
+        formats = info.get("formats") or []
+        audio = [f for f in formats if f.get("acodec") not in (None, "none") and f.get("url")]
+        audio.sort(key=lambda f: (f.get("abr") or 0), reverse=True)
+        if audio:
+            best = audio[0]
+            return {
+                "url": best["url"],
+                "mimeType": best.get("mime_type") or "audio/webm",
+                "title": info.get("title"),
+                "duration": best.get("duration") or info.get("duration"),
+                "client": clients,
+            }
+        if info.get("url"):
+            return {"url": info["url"], "title": info.get("title"), "client": clients}
+        last_err = f"{clients}: no audio formats"
     return {"error": last_err or "could not resolve stream"}
 
 
