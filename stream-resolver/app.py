@@ -15,7 +15,7 @@ ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,20}$")
 
 
 def resolve(video_id: str):
-    """Return (url, mime_type, title, duration) for an audio stream, or None."""
+    """Return {"url": ...} for an audio stream, or {"error": ...}."""
     opts = {
         "quiet": True,
         "no_warnings": True,
@@ -24,12 +24,13 @@ def resolve(video_id: str):
         "nocheckcertificate": True,
         "extractor_args": {"youtube": {"player_client": ["android_vr", "web_safari", "web"]}},
     }
-    urls = [f"https://www.youtube.com/watch?v={video_id}"]
+    last_err = None
     with yt_dlp.YoutubeDL(opts) as ydl:
-        for url in urls:
+        for url in [f"https://www.youtube.com/watch?v={video_id}"]:
             try:
                 info = ydl.extract_info(url, download=False)
-            except Exception:
+            except Exception as e:  # noqa: BLE001
+                last_err = str(e)[:300]
                 continue
             if not info:
                 continue
@@ -46,7 +47,8 @@ def resolve(video_id: str):
                 }
             if info.get("url"):
                 return {"url": info["url"], "title": info.get("title")}
-    return None
+            last_err = "no audio formats"
+    return {"error": last_err or "could not resolve stream"}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -74,12 +76,11 @@ class Handler(BaseHTTPRequestHandler):
         try:
             result = resolve(video_id)
         except Exception as e:  # noqa: BLE001
-            result = None
-            err = str(e)[:200]
-        if result:
+            result = {"error": str(e)[:300]}
+        if result and result.get("url"):
             self._send(200, result)
         else:
-            self._send(502, {"error": "could not resolve stream"})
+            self._send(502, {"error": (result or {}).get("error") or "could not resolve stream"})
 
     def log_message(self, fmt, *args):  # keep logs quiet
         return
